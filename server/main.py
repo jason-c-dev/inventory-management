@@ -1,4 +1,7 @@
-from fastapi import FastAPI, HTTPException
+import math
+from datetime import datetime, timedelta
+
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
 from pydantic import BaseModel
@@ -89,6 +92,9 @@ class DemandForecast(BaseModel):
     forecasted_demand: int
     trend: str
     period: str
+    unit_cost: float
+    lead_time_days: int
+    supplier: str
 
 class BacklogItem(BaseModel):
     id: str
@@ -119,6 +125,36 @@ class CreatePurchaseOrderRequest(BaseModel):
     unit_cost: float
     expected_delivery_date: str
     notes: Optional[str] = None
+
+class RestockRecommendation(BaseModel):
+    item_sku: str
+    item_name: str
+    trend: str
+    current_demand: int
+    forecasted_demand: int
+    demand_gap: int
+    recommended_quantity: int
+    order_quantity: int
+    unit_cost: float
+    line_cost: float
+    lead_time_days: int
+    supplier: str
+    score: float
+    selected: bool
+
+class RestockingPlan(BaseModel):
+    budget: float
+    budget_max: float
+    total_cost: float
+    remaining_budget: float
+    items: List[RestockRecommendation]
+
+class RestockOrderItemRequest(BaseModel):
+    item_sku: str
+    quantity: int
+
+class CreateRestockOrderRequest(BaseModel):
+    items: List[RestockOrderItemRequest]
 
 # API endpoints
 @app.get("/")
@@ -165,6 +201,122 @@ def get_order(order_id: str):
 def get_demand_forecasts():
     """Get demand forecasts"""
     return demand_forecasts
+
+# Restocking
+
+TREND_WEIGHTS = {'increasing': 3, 'stable': 2, 'decreasing': 1}
+
+def compute_restocking_plan(budget: Optional[float]) -> dict:
+    """Build a budget-constrained restocking plan from demand forecasts.
+
+    Urgency-weighted greedy: items are scored by trend and relative demand
+    gap, then filled highest-score first. Partial quantities are allowed
+    (min 1 unit) and items that don't fit are skipped rather than stopping,
+    so cheaper low-score items can absorb leftover budget.
+    """
+    scored = []
+    for forecast in demand_forecasts:
+        demand_gap = forecast['forecasted_demand'] - forecast['current_demand']
+        # Demand gap plus 10% safety stock, so stable/decreasing items
+        # still get a small replenishment quantity
+        recommended_quantity = max(demand_gap, 0) + math.ceil(0.10 * forecast['forecasted_demand'])
+        score = TREND_WEIGHTS.get(forecast['trend'], 1) * (
+            1 + max(demand_gap, 0) / max(forecast['current_demand'], 1)
+        )
+        scored.append({
+            'item_sku': forecast['item_sku'],
+            'item_name': forecast['item_name'],
+            'trend': forecast['trend'],
+            'current_demand': forecast['current_demand'],
+            'forecasted_demand': forecast['forecasted_demand'],
+            'demand_gap': demand_gap,
+            'recommended_quantity': recommended_quantity,
+            'unit_cost': forecast['unit_cost'],
+            'lead_time_days': forecast['lead_time_days'],
+            'supplier': forecast['supplier'],
+            'score': round(score, 4),
+        })
+
+    scored.sort(key=lambda r: (-r['score'], -r['demand_gap'], r['item_sku']))
+
+    full_cost = sum(r['recommended_quantity'] * r['unit_cost'] for r in scored)
+    budget_max = math.ceil(full_cost / 1000) * 1000
+    effective_budget = budget_max if budget is None else budget
+
+    remaining = effective_budget
+    total_cost = 0.0
+    for rec in scored:
+        affordable = math.floor(remaining / rec['unit_cost']) if rec['unit_cost'] > 0 else 0
+        order_quantity = min(rec['recommended_quantity'], affordable)
+        if order_quantity >= 1:
+            line_cost = round(order_quantity * rec['unit_cost'], 2)
+            remaining -= line_cost
+            total_cost += line_cost
+        else:
+            order_quantity = 0
+            line_cost = 0.0
+        rec['order_quantity'] = order_quantity
+        rec['line_cost'] = line_cost
+        rec['selected'] = order_quantity > 0
+
+    return {
+        'budget': round(effective_budget, 2),
+        'budget_max': budget_max,
+        'total_cost': round(total_cost, 2),
+        'remaining_budget': round(effective_budget - total_cost, 2),
+        'items': scored,
+    }
+
+@app.get("/api/restocking/recommendations", response_model=RestockingPlan)
+def get_restocking_recommendations(budget: Optional[float] = Query(default=None, ge=0)):
+    """Get budget-constrained restocking recommendations from demand forecasts"""
+    return compute_restocking_plan(budget)
+
+@app.post("/api/restocking/orders", response_model=Order, status_code=201)
+def create_restock_order(request: CreateRestockOrderRequest):
+    """Create a restocking order and add it to the orders list"""
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item")
+
+    forecasts_by_sku = {f['item_sku']: f for f in demand_forecasts}
+    order_items = []
+    for item in request.items:
+        forecast = forecasts_by_sku.get(item.item_sku)
+        if not forecast:
+            raise HTTPException(status_code=400, detail=f"Unknown item SKU: {item.item_sku}")
+        if item.quantity < 1:
+            raise HTTPException(status_code=400, detail=f"Quantity for {item.item_sku} must be at least 1")
+        # Prices always come from the forecast data, never from the client
+        order_items.append({
+            'sku': forecast['item_sku'],
+            'name': forecast['item_name'],
+            'quantity': item.quantity,
+            'unit_price': forecast['unit_cost'],
+            'lead_time_days': forecast['lead_time_days'],
+        })
+
+    next_id = max((int(o['id']) for o in orders), default=0) + 1
+    next_number = max((int(o['order_number'].rsplit('-', 1)[-1]) for o in orders), default=0) + 1
+    max_lead_time = max(i['lead_time_days'] for i in order_items)
+    now = datetime.now()
+
+    new_order = {
+        'id': str(next_id),
+        'order_number': f"ORD-2025-{next_number:04d}",
+        'customer': 'Internal Restocking',
+        'items': order_items,
+        'status': 'Submitted',
+        'order_date': now.strftime('%Y-%m-%dT%H:%M:%S'),
+        'expected_delivery': (now + timedelta(days=max_lead_time)).strftime('%Y-%m-%dT%H:%M:%S'),
+        'total_value': round(sum(i['quantity'] * i['unit_price'] for i in order_items), 2),
+        'actual_delivery': None,
+        'warehouse': None,
+        'category': None,
+    }
+
+    # Append in place so the shared list imported by other endpoints sees it
+    orders.append(new_order)
+    return new_order
 
 @app.get("/api/backlog", response_model=List[BacklogItem])
 def get_backlog():
