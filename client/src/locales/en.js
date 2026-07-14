@@ -6,6 +6,7 @@ export default {
     orders: 'Orders',
     finance: 'Finance',
     demandForecast: 'Demand Forecast',
+    restocking: 'Restocking',
     companyName: 'Catalyst Components',
     subtitle: 'Inventory Management System'
   },
@@ -106,6 +107,7 @@ export default {
     title: 'Orders',
     description: 'View and manage customer orders',
     allOrders: 'All Orders',
+    submittedOrders: 'Submitted Orders',
     totalOrders: 'Total Orders',
     totalRevenue: 'Total Revenue',
     avgOrderValue: 'Avg Order Value',
@@ -125,7 +127,8 @@ export default {
       totalValue: 'Total Value',
       status: 'Status',
       expectedDelivery: 'Expected Delivery',
-      actualDelivery: 'Actual Delivery'
+      actualDelivery: 'Actual Delivery',
+      leadTime: 'Lead Time'
     }
   },
 
@@ -188,6 +191,47 @@ export default {
     }
   },
 
+  // Restocking
+  restocking: {
+    title: 'Restocking',
+    description: 'Plan restocking orders from demand forecasts within your budget',
+    budget: 'Budget',
+    budgetUsed: 'Budget Used',
+    plannedCost: 'Planned Order Cost',
+    remainingBudget: 'Remaining Budget',
+    recommendations: 'Restocking Recommendations',
+    placeOrder: 'Place Order',
+    notIncluded: 'Not included at current budget',
+    days: '{n} days',
+    table: {
+      sku: 'SKU',
+      item: 'Item',
+      trend: 'Trend',
+      demandGap: 'Demand Gap',
+      recommendedQty: 'Recommended Qty',
+      orderQty: 'Order Qty',
+      unitCost: 'Unit Cost',
+      lineCost: 'Line Cost',
+      leadTime: 'Lead Time',
+      supplier: 'Supplier'
+    },
+    modal: {
+      confirmTitle: 'Confirm Restocking Order',
+      successTitle: 'Order Placed',
+      itemsSummary: 'Items in this order',
+      total: 'Total',
+      estimatedDelivery: 'Estimated delivery in {n} days',
+      expectedDelivery: 'Expected delivery',
+      orderNumber: 'Order number',
+      cancel: 'Cancel',
+      confirm: 'Confirm Order',
+      close: 'Close',
+      viewOrders: 'View Orders',
+      orderPlacedMessage: 'Your restocking order has been submitted.',
+      errorMessage: 'Failed to place order. Please try again.'
+    }
+  },
+
   // Filters
   filters: {
     timePeriod: 'Time Period',
@@ -204,6 +248,7 @@ export default {
     shipped: 'Shipped',
     processing: 'Processing',
     backordered: 'Backordered',
+    submitted: 'Submitted',
     inStock: 'In Stock',
     lowStock: 'Low Stock',
     adequate: 'Adequate'
